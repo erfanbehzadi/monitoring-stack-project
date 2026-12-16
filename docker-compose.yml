@@ -1,86 +1,146 @@
-version: '3.8'
+name: monitoring-stack
 
 services:
   nginx:
-    image: nginx:alpine
-    container_name: nginx
+    image: nginx:1.31.11
     ports:
-      - "80:80"
+      - "${BIND_IP:-127.0.0.1}:${NGINX_PORT:-8088}:80"
     volumes:
       - ./nginx/html:/usr/share/nginx/html:ro
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/logs:/var/log/nginx
+      - nginx_logs:/var/log/nginx
     networks:
       - monitoring
     restart: unless-stopped
 
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.5.3
+    command:
+      - --nginx.scrape-uri=http://nginx:80/stub_status
+    expose:
+      - "9113"
+    networks:
+      - monitoring
+    depends_on:
+      - nginx
+    restart: unless-stopped
+
   cadvisor:
-    image: ghcr.io/google/cadvisor:latest
-    container_name: cadvisor
-    ports:
-      - "8080:8080"
+    image: ghcr.io/google/cadvisor:v0.61.1
+    expose:
+      - "8080"
     volumes:
       - /:/rootfs:ro
       - /var/run:/var/run:ro
       - /sys:/sys:ro
-      - /var/lib/docker/:/var/lib/docker:ro
-      - /dev/disk/:/dev/disk:ro
-    networks:
-      - monitoring
-    restart: unless-stopped
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
     privileged: true
-
-  nginx-exporter:
-    image: nginx/nginx-prometheus-exporter:latest
-    container_name: nginx-exporter
-    ports:
-      - "9113:9113"
-    command:
-      - '-nginx.scrape-uri=http://nginx:80/stub_status'
     networks:
       - monitoring
     restart: unless-stopped
-    depends_on:
-      - nginx
+
+  node-exporter:
+    image: quay.io/prometheus/node-exporter:v1.13.1
+    command:
+      - --path.rootfs=/host
+    pid: host
+    network_mode: host
+    volumes:
+      - /:/host:ro,rslave
+    restart: unless-stopped
 
   prometheus:
-    image: prom/prometheus:latest
-    container_name: prometheus
+    image: prom/prometheus:v3.17.0
     ports:
-      - "9090:9090"
+      - "${BIND_IP:-127.0.0.1}:9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
     command:
-      - '--config.file=/etc/prometheus/prometheus.yml'
-      - '--storage.tsdb.path=/prometheus'
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
     networks:
       - monitoring
-    restart: unless-stopped
     depends_on:
       - cadvisor
       - nginx-exporter
+      - node-exporter
+    restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:latest
-    container_name: grafana
+    image: grafana/grafana:13.4.0
     ports:
-      - "3000:3000"
+      - "${BIND_IP:-127.0.0.1}:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in the .env file}
+      GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - grafana_data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     networks:
       - monitoring
-    restart: unless-stopped
     depends_on:
       - prometheus
+    restart: unless-stopped
+
+  portainer:
+    image: portainer/portainer-ce:2.45.4
+    ports:
+      - "${BIND_IP:-127.0.0.1}:9443:9443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer_data:/data
+    restart: unless-stopped
+
+  dozzle-socket-proxy:
+    image: tecnativa/docker-socket-proxy:3.4
+    privileged: true
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin123
+      CONTAINERS: "1"
+      INFO: "1"
+      EVENTS: "1"
+      POST: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    expose:
+      - "2375"
+    networks:
+      - dozzle_backend
+    restart: unless-stopped
+
+  dozzle:
+    image: amir20/dozzle:v11.6.3
+    ports:
+      - "${BIND_IP:-127.0.0.1}:8080:8080"
+    environment:
+      DOZZLE_AUTH_PROVIDER: simple
+      DOZZLE_REMOTE_HOST: tcp://dozzle-socket-proxy:2375
+      DOZZLE_ENABLE_ACTIONS: "false"
+      DOZZLE_ENABLE_SHELL: "false"
+    volumes:
+      - dozzle_data:/data
+      - ./dozzle/users.yml:/data/users.yml:ro
+    networks:
+      - dozzle_backend
+    depends_on:
+      - dozzle-socket-proxy
+    restart: unless-stopped
 
 networks:
   monitoring:
+    driver: bridge
+  dozzle_backend:
     driver: bridge
 
 volumes:
   prometheus_data:
   grafana_data:
+  portainer_data:
+  dozzle_data:
+  nginx_logs:

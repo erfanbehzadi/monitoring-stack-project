@@ -1,0 +1,6 @@
+.env
+*.log
+*.tmp
+*.bak
+.DS_Store
+dozzle/users.yml
