@@ -1,0 +1,76 @@
+name: Validate monitoring stack
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    env:
+      GRAFANA_ADMIN_PASSWORD: ci-validation-only-password
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose configuration
+        run: docker compose config --quiet
+
+      - name: Validate Prometheus configuration
+        run: |
+          docker run --rm \
+            --entrypoint /bin/promtool \
+            --volume "$GITHUB_WORKSPACE/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            prom/prometheus:v3.17.0 \
+            check config /etc/prometheus/prometheus.yml
+
+      - name: Validate Nginx configuration
+        run: |
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
+            nginx:1.31.11 nginx -t
+
+      - name: Validate Grafana dashboard JSON
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("grafana/dashboards/infrastructure-overview.json")
+          dashboard = json.loads(path.read_text(encoding="utf-8"))
+          panels = dashboard.get("panels")
+
+          assert isinstance(panels, list) and panels, "Dashboard must contain at least one panel"
+          panel_ids = [panel.get("id") for panel in panels]
+          assert all(isinstance(panel_id, int) for panel_id in panel_ids), "Every panel must have an integer ID"
+          assert len(panel_ids) == len(set(panel_ids)), "Dashboard panel IDs must be unique"
+
+          print(f"Validated Grafana dashboard: {len(panels)} panels")
+          PY
+
+      - name: Smoke-test Nginx through Docker Compose
+        shell: bash
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker compose down --volumes --remove-orphans || true
+          }
+          trap cleanup EXIT
+
+          docker compose up -d nginx
+
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:8088/ --output /tmp/monitoring-nginx.html; then
+              break
+            fi
+            sleep 1
+          done
+
+          test -s /tmp/monitoring-nginx.html
+          curl --fail --silent http://127.0.0.1:8088/stub_status | grep -q "Active connections"
