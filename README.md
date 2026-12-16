@@ -14,9 +14,14 @@
   <img alt="Dozzle" src="https://img.shields.io/badge/Dozzle-Container%20Logs-5965E0?logo=docker&logoColor=white" />
   <img alt="Platform" src="https://img.shields.io/badge/Platform-Linux-1793D1?logo=linux&logoColor=white" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-green.svg" />
+  <img alt="CI" src="https://github.com/erfanbehzadi/monitoring-stack-project/actions/workflows/ci.yml/badge.svg?branch=main" />
 </p>
 
 ---
+
+## Automated validation
+
+GitHub Actions validates the Docker Compose model, Prometheus configuration, Nginx configuration, and Grafana dashboard JSON. It also starts the Nginx service through Docker Compose and checks the web page and `stub_status` endpoint. The workflow does not start privileged host-monitoring containers or access the runner's Docker socket through Portainer/Dozzle; those components are intended to run on the actual Linux host.
 
 ## Overview
 
