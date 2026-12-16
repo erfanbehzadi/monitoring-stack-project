@@ -37,41 +37,11 @@ The stack is split into two operational areas: the **observability pipeline** co
 
 ### 1. Observability pipeline
 
-```mermaid
-flowchart TB
-    subgraph SOURCES["METRIC SOURCES - LINUX DOCKER HOST"]
-        direction LR
-        HOST["Linux Host<br/>CPU / Memory / Disk / Network"]
-        CONTAINERS["Docker Containers<br/>CPU / Memory / Network / Filesystem"]
-        NGINX["Nginx Demo<br/>HTTP :80<br/>stub_status"]
+<p align="center">
+  <img src="assets/architecture-overview.png" alt="Observability pipeline architecture: Linux host, Docker containers and Nginx feed exporters, Prometheus and Grafana" width="100%">
+</p>
 
-        NODE["Node Exporter<br/>:9100"]
-        CADVISOR["cAdvisor<br/>:8080 internal"]
-        NGINX_EXPORTER["Nginx Exporter<br/>:9113 internal"]
-
-        HOST --> NODE
-        CONTAINERS --> CADVISOR
-        NGINX_EXPORTER -->|"polls /stub_status"| NGINX
-    end
-
-    PROMETHEUS["Prometheus<br/>:9090<br/>15s scrape interval"]
-    GRAFANA["Grafana<br/>:3000<br/>Provisioned dashboard"]
-
-    PROMETHEUS -.->|"scrapes /metrics"| NODE
-    PROMETHEUS -.->|"scrapes /metrics"| CADVISOR
-    PROMETHEUS -.->|"scrapes /metrics"| NGINX_EXPORTER
-    GRAFANA -->|"PromQL queries"| PROMETHEUS
-
-    classDef source fill:#EAF2FF,stroke:#0969DA,color:#24292F,stroke-width:1.5px;
-    classDef exporter fill:#F5F0FF,stroke:#8250DF,color:#24292F,stroke-width:1.5px;
-    classDef core fill:#EAFBEF,stroke:#1A7F37,color:#24292F,stroke-width:2px;
-    classDef ui fill:#FFF8C5,stroke:#BF8700,color:#24292F,stroke-width:1.5px;
-
-    class HOST,CONTAINERS,NGINX source;
-    class NODE,CADVISOR,NGINX_EXPORTER exporter;
-    class PROMETHEUS core;
-    class GRAFANA ui;
-```
+<p align="center"><sub>Figure 1. Metrics flow from infrastructure sources through exporters into Prometheus and Grafana.</sub></p>
 
 **How the metrics flow works:**
 
@@ -85,37 +55,11 @@ Node Exporter runs with host networking. Prometheus reaches it through `host.doc
 
 ### 2. Container operations and log access
 
-```mermaid
-flowchart LR
-    ADMIN["Administrator<br/>Web Browser"]
+<p align="center">
+  <img src="assets/container-operations.png" alt="Container operations architecture showing administrator access to Portainer and Dozzle, with Dozzle using a restricted Docker Socket Proxy" width="78%">
+</p>
 
-    subgraph MANAGEMENT["DOCKER MANAGEMENT"]
-        PORTAINER["Portainer CE<br/>HTTPS :9443"]
-    end
-
-    subgraph LOGGING["CONTAINER LOGGING"]
-        DOZZLE["Dozzle<br/>HTTP :8080"]
-        PROXY["Docker Socket Proxy<br/>2375 - internal only"]
-    end
-
-    ENGINE[("Docker Engine<br/>/var/run/docker.sock")]
-
-    ADMIN -->|"Manage containers"| PORTAINER
-    ADMIN -->|"View live logs"| DOZZLE
-    PORTAINER <-->|"Docker API - management access"| ENGINE
-    DOZZLE <-->|"Log and event requests"| PROXY
-    PROXY <-->|"Restricted Docker API"| ENGINE
-
-    classDef user fill:#F6F8FA,stroke:#57606A,color:#24292F,stroke-width:1.5px;
-    classDef management fill:#EAF2FF,stroke:#0969DA,color:#24292F,stroke-width:1.5px;
-    classDef logging fill:#F5F0FF,stroke:#8250DF,color:#24292F,stroke-width:1.5px;
-    classDef engine fill:#FFF8C5,stroke:#BF8700,color:#24292F,stroke-width:2px;
-
-    class ADMIN user;
-    class PORTAINER management;
-    class DOZZLE,PROXY logging;
-    class ENGINE engine;
-```
+<p align="center"><sub>Figure 2. Portainer provides Docker administration; Dozzle reads logs through a restricted socket proxy.</sub></p>
 
 Portainer uses the Docker socket for administration. Dozzle does **not** mount the Docker socket directly: it connects through a dedicated socket proxy that exposes only the API sections required by the log viewer. The proxy is not published on a host port, and Docker API write operations are disabled with `POST=0`.
 
@@ -331,6 +275,9 @@ monitoring-stack-project/
 |-- LICENSE
 |-- MIGRATION.md
 |-- README.md
+|-- assets/
+|   |-- architecture-overview.png
+|   \-- container-operations.png
 |-- dozzle/
 |   \-- .gitkeep
 |-- grafana/
