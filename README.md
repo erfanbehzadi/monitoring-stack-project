@@ -1,53 +1,168 @@
-# Monitoring Stack Project
+<h1 align="center">Docker Observability Stack</h1>
 
-A containerized monitoring stack built with Docker Compose. Nginx serves a demo page and exposes its status, an exporter turns that status into Prometheus metrics, cAdvisor collects container metrics, Prometheus scrapes and stores everything, and Grafana is used to explore and visualize the data.
+<p align="center">
+  A self-hosted monitoring and container-management lab built with Docker Compose.
+  <br />
+  Monitor the Linux host, inspect container resources, visualize metrics, manage Docker, and follow container logs from one stack.
+</p>
 
-Built as a hands-on project to practice infrastructure observability.
+<p align="center">
+  <img alt="Docker Compose" src="https://img.shields.io/badge/Docker%20Compose-v2-2496ED?logo=docker&logoColor=white" />
+  <img alt="Prometheus" src="https://img.shields.io/badge/Prometheus-Metrics-E6522C?logo=prometheus&logoColor=white" />
+  <img alt="Grafana" src="https://img.shields.io/badge/Grafana-Dashboards-F46800?logo=grafana&logoColor=white" />
+  <img alt="Portainer" src="https://img.shields.io/badge/Portainer-Container%20Management-13BEF9?logo=portainer&logoColor=white" />
+  <img alt="Dozzle" src="https://img.shields.io/badge/Dozzle-Container%20Logs-5965E0?logo=docker&logoColor=white" />
+  <img alt="Platform" src="https://img.shields.io/badge/Platform-Linux-1793D1?logo=linux&logoColor=white" />
+  <img alt="License" src="https://img.shields.io/badge/License-MIT-green.svg" />
+</p>
 
 ---
+
+## Overview
+
+This project combines infrastructure monitoring and Docker operations in a single Docker Compose deployment.
+
+| Area | What it provides | Main tools |
+|:---|:---|:---|
+| **Host monitoring** | CPU, memory, filesystem, and network metrics | Node Exporter, Prometheus |
+| **Container monitoring** | Per-container resource metrics | cAdvisor, Prometheus |
+| **Web monitoring** | Nginx connection and request metrics | Nginx, Nginx Prometheus Exporter |
+| **Visualization** | Preconfigured dashboards and PromQL queries | Grafana |
+| **Container management** | Browser-based Docker administration | Portainer CE |
+| **Log inspection** | Live logs from Docker containers | Dozzle |
 
 ## Architecture
 
-```text
-Docker containers ──► cAdvisor (:8080) ───────────────┐
-                                                       ├──► Prometheus (:9090) ──► Grafana (:3000)
-Nginx (:80) ──► Nginx Exporter (:9113) ───────────────┘
+The stack is split into two operational areas: the **observability pipeline** collects and visualizes metrics, while the **container operations pipeline** provides Docker management and log access.
+
+### 1. Observability pipeline
+
+```mermaid
+flowchart TB
+    subgraph SOURCES["METRIC SOURCES - LINUX DOCKER HOST"]
+        direction LR
+        HOST["Linux Host<br/>CPU / Memory / Disk / Network"]
+        CONTAINERS["Docker Containers<br/>CPU / Memory / Network / Filesystem"]
+        NGINX["Nginx Demo<br/>HTTP :80<br/>stub_status"]
+
+        NODE["Node Exporter<br/>:9100"]
+        CADVISOR["cAdvisor<br/>:8080 internal"]
+        NGINX_EXPORTER["Nginx Exporter<br/>:9113 internal"]
+
+        HOST --> NODE
+        CONTAINERS --> CADVISOR
+        NGINX_EXPORTER -->|"polls /stub_status"| NGINX
+    end
+
+    PROMETHEUS["Prometheus<br/>:9090<br/>15s scrape interval"]
+    GRAFANA["Grafana<br/>:3000<br/>Provisioned dashboard"]
+
+    PROMETHEUS -.->|"scrapes /metrics"| NODE
+    PROMETHEUS -.->|"scrapes /metrics"| CADVISOR
+    PROMETHEUS -.->|"scrapes /metrics"| NGINX_EXPORTER
+    GRAFANA -->|"PromQL queries"| PROMETHEUS
+
+    classDef source fill:#EAF2FF,stroke:#0969DA,color:#24292F,stroke-width:1.5px;
+    classDef exporter fill:#F5F0FF,stroke:#8250DF,color:#24292F,stroke-width:1.5px;
+    classDef core fill:#EAFBEF,stroke:#1A7F37,color:#24292F,stroke-width:2px;
+    classDef ui fill:#FFF8C5,stroke:#BF8700,color:#24292F,stroke-width:1.5px;
+
+    class HOST,CONTAINERS,NGINX source;
+    class NODE,CADVISOR,NGINX_EXPORTER exporter;
+    class PROMETHEUS core;
+    class GRAFANA ui;
 ```
 
-Prometheus pulls (scrapes) metrics from cAdvisor, the Nginx exporter, and itself every 15 seconds. Grafana queries Prometheus as its data source.
+**How the metrics flow works:**
 
-### Components
+1. Node Exporter exposes Linux host metrics.
+2. cAdvisor exposes resource metrics for running containers.
+3. Nginx Exporter reads the Nginx `stub_status` endpoint and exposes Prometheus metrics.
+4. Prometheus scrapes all four configured targets every 15 seconds and stores the time series.
+5. Grafana queries Prometheus and loads the repository dashboard automatically.
 
-| Component | Image | Purpose | Port |
-|:---|:---|:---|:---|
-| **Nginx** | `nginx:alpine` | Serves a demo page and exposes `/stub_status` | 80 |
-| **Nginx Prometheus Exporter** | `nginx/nginx-prometheus-exporter` | Reads `stub_status` and exposes it as Prometheus metrics | 9113 |
-| **cAdvisor** | `ghcr.io/google/cadvisor` | Collects per-container CPU, memory, network, and filesystem metrics | 8080 |
-| **Prometheus** | `prom/prometheus` | Scrapes and stores metrics as time series | 9090 |
-| **Grafana** | `grafana/grafana` | Visualization; the Prometheus data source is provisioned automatically | 3000 |
+Node Exporter runs with host networking. Prometheus reaches it through `host.docker.internal:9100`, configured with Docker's host-gateway mapping.
 
----
+### 2. Container operations and log access
+
+```mermaid
+flowchart LR
+    ADMIN["Administrator<br/>Web Browser"]
+
+    subgraph MANAGEMENT["DOCKER MANAGEMENT"]
+        PORTAINER["Portainer CE<br/>HTTPS :9443"]
+    end
+
+    subgraph LOGGING["CONTAINER LOGGING"]
+        DOZZLE["Dozzle<br/>HTTP :8080"]
+        PROXY["Docker Socket Proxy<br/>2375 - internal only"]
+    end
+
+    ENGINE[("Docker Engine<br/>/var/run/docker.sock")]
+
+    ADMIN -->|"Manage containers"| PORTAINER
+    ADMIN -->|"View live logs"| DOZZLE
+    PORTAINER <-->|"Docker API - management access"| ENGINE
+    DOZZLE <-->|"Log and event requests"| PROXY
+    PROXY <-->|"Restricted Docker API"| ENGINE
+
+    classDef user fill:#F6F8FA,stroke:#57606A,color:#24292F,stroke-width:1.5px;
+    classDef management fill:#EAF2FF,stroke:#0969DA,color:#24292F,stroke-width:1.5px;
+    classDef logging fill:#F5F0FF,stroke:#8250DF,color:#24292F,stroke-width:1.5px;
+    classDef engine fill:#FFF8C5,stroke:#BF8700,color:#24292F,stroke-width:2px;
+
+    class ADMIN user;
+    class PORTAINER management;
+    class DOZZLE,PROXY logging;
+    class ENGINE engine;
+```
+
+Portainer uses the Docker socket for administration. Dozzle does **not** mount the Docker socket directly: it connects through a dedicated socket proxy that exposes only the API sections required by the log viewer. The proxy is not published on a host port, and Docker API write operations are disabled with `POST=0`.
+
+## Components and ports
+
+| Component | Role | Access |
+|:---|:---|:---|
+| Nginx | Demo web server and `stub_status` endpoint | `http://localhost:8088` |
+| Nginx Prometheus Exporter | Exposes Nginx metrics to Prometheus | Internal network, `9113` |
+| cAdvisor | Container CPU, memory, network, and filesystem metrics | Internal network, `8080` |
+| Node Exporter | Linux host metrics | Host TCP `9100` |
+| Prometheus | Metrics scraping and time-series storage | `http://localhost:9090` |
+| Grafana | Dashboards and visualization | `http://localhost:3000` |
+| Portainer CE | Docker container, image, volume, and network management | `https://localhost:9443` |
+| Docker Socket Proxy | Restricted Docker API access for Dozzle | Internal network, `2375` |
+| Dozzle | Authenticated live container log viewer | `http://localhost:8080` |
+
+All browser interfaces bind to `127.0.0.1` by default. Change `BIND_IP` in `.env` only when remote access is required, and protect the interfaces with firewall rules and a trusted private network or VPN.
 
 ## Features
 
-- **Container monitoring:** resource metrics for every container on the host, via cAdvisor
-- **Web server metrics:** Nginx connections and request counts via the official Prometheus exporter
-- **Automatic Grafana data source:** Prometheus is configured through Grafana provisioning, no manual setup
-- **Persistent data:** Prometheus and Grafana data are stored in named Docker volumes
-- **Startup ordering and restarts:** `depends_on` between services and `restart: unless-stopped` on all of them
-- **Read-only configuration mounts:** config files are mounted with `:ro`
-- **Dedicated network:** all services share one Docker bridge network and reach each other by container name
-- **Load test script:** generates traffic against Nginx so you can watch the metrics change
+- **Full-stack host monitoring:** Linux CPU, memory, filesystem, and network metrics through Node Exporter.
+- **Container-level visibility:** Per-container CPU, memory, network, and filesystem metrics through cAdvisor.
+- **Nginx observability:** Request rate and active connection metrics through the Nginx Prometheus Exporter.
+- **Automatic Grafana provisioning:** Prometheus is configured as the default data source, and the dashboard is loaded at startup.
+- **Docker management UI:** Portainer CE provides browser-based container and resource administration.
+- **Centralized container logs:** Dozzle provides an authenticated real-time log viewer.
+- **Reduced Docker API exposure:** Dozzle accesses Docker through a dedicated socket proxy with write operations disabled.
+- **Persistent storage:** Prometheus, Grafana, Portainer, and Dozzle use named Docker volumes.
+- **Pinned image versions:** Service images use explicit versions instead of floating `latest` tags.
+- **Safer defaults:** Web interfaces bind to localhost, and Grafana credentials are stored in `.env`.
+- **Internal service networking:** Exporters and cAdvisor are not published as host ports.
+- **Traffic generation:** A load-test script can generate Nginx requests for dashboard validation.
 
----
+## Requirements
 
-## Quick Start
+- A Linux host or Linux virtual machine
+- Docker Engine 20.10 or newer
+- Docker Compose plugin v2.20 or newer (`docker compose`)
+- `curl` for the load-test script fallback
+- Optional: Apache Bench (`ab`) for higher-volume HTTP load tests
 
-### Prerequisites
+> **Platform note:** Windows can be used to edit the repository with GitHub Desktop and Visual Studio Code. The stack itself is designed to run on a Linux Docker host. Node Exporter uses Linux host namespaces and filesystem mounts, so Docker Desktop on Windows or macOS is not the validated runtime target. A Linux VM such as Ubuntu Server in VMware is suitable.
 
-- Docker Engine
-- Docker Compose v2 (`docker compose`)
-- Optional: Apache Bench (`ab`) for the load test. On Debian/Ubuntu: `sudo apt install apache2-utils`. Without it, the script falls back to `curl`.
+## Quick start
+
+Run the following commands on the **Linux Docker host**, from the repository root.
 
 ### 1. Clone the repository
 
@@ -56,208 +171,223 @@ git clone https://github.com/erfanbehzadi/monitoring-stack-project.git
 cd monitoring-stack-project
 ```
 
-### 2. Start the stack
+### 2. Create the environment file
 
 ```bash
+cp .env.example .env
+chmod 600 .env
+```
+
+Edit `.env` and set a unique Grafana password:
+
+```dotenv
+BIND_IP=127.0.0.1
+NGINX_PORT=8088
+GRAFANA_ADMIN_USER=admin
+GRAFANA_ADMIN_PASSWORD=replace-this-with-a-long-random-password
+```
+
+Do not commit `.env`; it is excluded by `.gitignore`.
+
+### 3. Create the Dozzle login
+
+Create an authenticated Dozzle user before starting the stack. The command prompts for a password and writes a bcrypt hash to `dozzle/users.yml`:
+
+```bash
+umask 077
+docker run -it --rm amir20/dozzle:v11.6.3 generate admin --name "Admin" > dozzle/users.yml
+```
+
+The generated `dozzle/users.yml` is excluded by `.gitignore` and must not be committed.
+
+### 4. Validate and start the stack
+
+```bash
+docker compose config --quiet
+docker compose pull
 docker compose up -d
 ```
 
-### 3. Check that everything is running
+### 5. Check service status
 
 ```bash
 docker compose ps
 ```
 
-Expected containers: `nginx`, `nginx-exporter`, `cadvisor`, `prometheus`, `grafana`.
+To follow service logs:
 
-### 4. Open the services
+```bash
+docker compose logs -f --tail=100
+```
 
-| Service | URL | Credentials |
+## Service access
+
+With the default `.env` configuration:
+
+| Service | URL | Initial access |
 |:---|:---|:---|
-| **Grafana** | http://localhost:3000 | `admin` / `admin123` (set in `docker-compose.yml`) |
-| **Prometheus** | http://localhost:9090 | none |
-| **cAdvisor** | http://localhost:8080 | none |
-| **Nginx demo page** | http://localhost | none |
+| Nginx demo | `http://localhost:8088` | No authentication |
+| Dozzle | `http://localhost:8080` | Username `admin`; password created in step 3 |
+| Grafana | `http://localhost:3000` | Values from `.env` |
+| Prometheus | `http://localhost:9090` | No authentication |
+| Portainer CE | `https://localhost:9443` | Create the first admin account on initial setup |
 
-This setup is meant for local demos. See [Limitations](#limitations-and-possible-improvements) before using it anywhere else.
+Portainer uses HTTPS with a self-signed certificate by default, so the browser may show a certificate warning on first access. The legacy HTTP port `9000` and optional Edge Agent port `8000` are not published.
 
----
+cAdvisor and Nginx Exporter are intentionally available only on the internal Docker network. Node Exporter listens on TCP `9100` on the Linux host so Prometheus can scrape it through `host.docker.internal`.
 
-## Usage
+## Verify the monitoring pipeline
 
-### Generate traffic
+### 1. Check Prometheus targets
+
+Open `http://localhost:9090/targets`.
+
+These four jobs should show **UP**:
+
+- `prometheus`
+- `cadvisor`
+- `nginx`
+- `node-exporter`
+
+The first scrape may take a short time after startup.
+
+### 2. Check Node Exporter on the Linux host
+
+```bash
+curl -fsS http://127.0.0.1:9100/metrics | head
+```
+
+If this fails, check whether port `9100` is already in use and verify that the host firewall allows the Prometheus container to reach the host gateway on TCP `9100`.
+
+### 3. Open the Grafana dashboard
+
+Open Grafana and navigate to **Dashboards > Monitoring Stack > Infrastructure & Container Overview**.
+
+The provisioned dashboard includes:
+
+- Host CPU utilization
+- Host memory utilization
+- Root filesystem usage
+- Top containers by CPU
+- Top containers by memory
+- Nginx requests per second
+- Nginx active connections
+- Prometheus target health
+
+The Prometheus data source and dashboard are provisioned from repository files. No manual data-source setup is required.
+
+### 4. Generate Nginx traffic
+
+The repository includes a load-test script. Run it from the project root:
 
 ```bash
 chmod +x scripts/load-test.sh
 ./scripts/load-test.sh
 ```
 
-If `ab` is installed, the script runs two tests: 200 requests (concurrency 50), then 1,000 requests (concurrency 100). If `ab` is not installed, it falls back to `curl` with a much smaller load. Console messages are in Persian.
-
-You can also just refresh http://localhost several times; the demo page says to watch the request counter in Grafana.
-
-### Check the Nginx status endpoint
+The script reads `NGINX_PORT` from `.env`. It uses Apache Bench (`ab`) when installed and falls back to parallel `curl` requests otherwise. You can also pass a custom base URL:
 
 ```bash
-curl http://localhost/stub_status
+./scripts/load-test.sh http://127.0.0.1:8088
 ```
 
-Example output:
+Then inspect the Nginx panels in Grafana.
 
-```text
-Active connections: 1
-server accepts handled requests
- 10 10 10
-Reading: 0 Writing: 1 Waiting: 0
-```
+## Useful PromQL queries
 
-### Check the Prometheus targets
-
-Open http://localhost:9090/targets. Three targets should show **UP**: `prometheus`, `cadvisor`, and `nginx`.
-
-### Example PromQL queries
-
-Run these in the Prometheus UI (http://localhost:9090) or in a Grafana panel:
+Run these in the Prometheus UI or in a Grafana panel.
 
 ```promql
-# Nginx connections accepted (counter)
-nginx_connections_accepted
+# Host CPU utilization (%)
+100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])))
 
-# Nginx requests per second over the last minute
-rate(nginx_http_requests_total[1m])
+# Host memory utilization (%)
+100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)
 
-# CPU usage per container
-rate(container_cpu_usage_seconds_total[5m])
+# Root filesystem usage (%)
+100 * (1 - node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"})
 
-# Memory usage of the nginx container
-container_memory_usage_bytes{name="nginx"}
+# Top 10 containers by CPU usage
+topk(10, sum by (name) (rate(container_cpu_usage_seconds_total{name!=""}[5m])))
+
+# Top 10 containers by memory usage
+topk(10, container_memory_working_set_bytes{name!=""})
+
+# Nginx HTTP requests per second
+rate(nginx_http_requests_total[5m])
+
+# Nginx active connections
+nginx_connections_active
 ```
 
-### Dashboards
-
-The repository provisions the Prometheus data source only. To visualize the data, create panels in Grafana with the queries above, or import a community cAdvisor or Nginx dashboard from grafana.com (Dashboards, then Import).
-
----
-
-## Project Structure
+## Project structure
 
 ```text
 monitoring-stack-project/
-├── docker-compose.yml                 # All services, network, and volumes
-├── README.md
-├── prometheus/
-│   └── prometheus.yml                 # Scrape configuration
-├── grafana/
-│   └── provisioning/
-│       └── datasources/
-│           └── prometheus.yml         # Auto-provisioned data source
-├── nginx/
-│   ├── nginx.conf                     # Nginx config with /stub_status
-│   ├── html/
-│   │   └── index.html                 # Demo page
-│   └── logs/                          # Access and error logs (mounted volume)
-└── scripts/
-    └── load-test.sh                   # Traffic generator
+|-- .env.example
+|-- .gitignore
+|-- CHANGELOG-PORTFOLIO.md
+|-- docker-compose.yml
+|-- LICENSE
+|-- MIGRATION.md
+|-- README.md
+|-- dozzle/
+|   \-- .gitkeep
+|-- grafana/
+|   |-- dashboards/
+|   |   \-- infrastructure-overview.json
+|   \-- provisioning/
+|       |-- dashboards/
+|       |   \-- dashboards.yml
+|       \-- datasources/
+|           \-- prometheus.yml
+|-- nginx/
+|   |-- html/
+|   |   \-- index.html
+|   \-- nginx.conf
+|-- prometheus/
+|   \-- prometheus.yml
+\-- scripts/
+    \-- load-test.sh
 ```
 
----
+## Security considerations and limitations
 
-## Configuration Details
+This is a hands-on learning and portfolio project, not a production-hardened deployment.
 
-### Prometheus (`prometheus/prometheus.yml`)
+- Keep the management interfaces on localhost or a trusted private network. Do not expose them directly to the public internet.
+- Portainer has direct Docker socket access and therefore has administrative control over the Docker host. Restrict access to trusted administrators.
+- Dozzle uses a restricted socket proxy. The proxy is internal-only and is not published on a host port.
+- cAdvisor runs in privileged mode and requires access to host paths to collect container metrics.
+- Prometheus and its web interface do not have authentication enabled in this stack.
+- Node Exporter listens on host TCP `9100`; protect this port with host firewall rules.
+- Use strong credentials and never commit `.env` or `dozzle/users.yml`.
+- Review resource limits, TLS termination, authentication, backups, alerting, and network policies before adapting this lab for production.
 
-```yaml
-global:
-  scrape_interval: 15s
-
-scrape_configs:
-  - job_name: 'prometheus'
-    static_configs:
-      - targets: ['localhost:9090']
-
-  - job_name: 'cadvisor'
-    static_configs:
-      - targets: ['cadvisor:8080']
-
-  - job_name: 'nginx'
-    static_configs:
-      - targets: ['nginx-exporter:9113']
-```
-
-Targets use container names (`cadvisor`, `nginx-exporter`), which Docker resolves on the shared `monitoring` network.
-
-### Nginx status endpoint (`nginx/nginx.conf`)
-
-```nginx
-location /stub_status {
-    stub_status on;
-    access_log off;
-}
-```
-
-The exporter is started with `-nginx.scrape-uri=http://nginx:80/stub_status`, reads this endpoint, and exposes the values to Prometheus on port 9113.
-
-### Grafana data source (`grafana/provisioning/datasources/prometheus.yml`)
-
-```yaml
-apiVersion: 1
-
-datasources:
-  - name: Prometheus
-    type: prometheus
-    access: proxy
-    url: http://prometheus:9090
-    isDefault: true
-```
-
-Grafana loads this file at startup, so Prometheus is already connected the first time you log in.
-
-### cAdvisor
-
-cAdvisor runs with `privileged: true` and mounts `/`, `/sys`, `/var/run`, `/var/lib/docker`, and `/dev/disk` read-only. This is what lets it read container and host resource data.
-
----
-
-## Stopping the Stack
+## Useful operations
 
 ```bash
-# Stop and remove the containers (data volumes are kept)
+# Stop containers; keep persistent data
 docker compose down
 
-# Also remove the volumes (full cleanup)
+# Start the stack again
+docker compose up -d
+
+# Restart a single service
+docker compose restart grafana
+
+# Follow logs for one service
+docker compose logs -f --tail=100 prometheus
+
+# Stop containers and delete all named volumes (destructive)
 docker compose down -v
 ```
 
----
+## License
 
-## Troubleshooting
+This project is distributed under the MIT License. See [LICENSE](LICENSE).
 
-| Issue | What to check |
-|:---|:---|
-| Grafana shows "No data" | Open `:9090/targets` and confirm all targets are UP, then check the time range in Grafana |
-| cAdvisor shows no metrics | Confirm it runs with `privileged: true` and the host paths in `docker-compose.yml` are mounted |
-| Nginx exporter target is DOWN | Check that `curl http://localhost/stub_status` returns data and the `nginx` container is running |
-| Grafana password does not change | `GF_SECURITY_ADMIN_PASSWORD` only applies on first startup. Remove the volume with `docker compose down -v` to reset |
-| Port already in use | Change the host port in `docker-compose.yml`, for example `"8081:80"` |
+## Author
 
----
-
-## Limitations and Possible Improvements
-
-This is a learning and demo project, not a production setup.
-
-- All service ports are published on the host, and Prometheus and cAdvisor have no authentication
-- cAdvisor runs as a privileged container
-- The Grafana admin password is written in `docker-compose.yml`; a real setup would use an `.env` file or a secrets manager
-- Images use the `latest` tag; pinning versions would make the stack reproducible
-- No alerting yet: adding Alertmanager and alert rules would be the next step
-- No host-level metrics yet: adding Node Exporter would cover CPU, disk, and memory of the host itself
-- Dashboards are not provisioned from files; exporting them as JSON would make the setup fully automatic
-
----
-
-## Contact
-
-- **Email:** erfanbs02@gmail.com
 - **GitHub:** [erfanbehzadi](https://github.com/erfanbehzadi)
 - **Docker Hub:** [erfanbehzadii](https://hub.docker.com/u/erfanbehzadii)
